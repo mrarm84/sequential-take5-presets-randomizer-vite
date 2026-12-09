@@ -5,7 +5,8 @@ export type Rng = () => number;
 /**
  * Move one parameter towards a random value.
  * amount 0..1: continuous values are blended (amount=1 is fully random within range);
- * discrete values (toggles, enums, octave steps) change with probability = amount.
+ * discrete values (toggles, enums, octave steps) change with probability amount^2, so low amounts
+ * stay close to the original sound (15 % -> about 2 % chance per switch); 100 % changes them all.
  */
 export function randomizeParam(data: Uint8Array, p: Param, amount: number, rng: Rng = Math.random): boolean {
   const lo = p.randomMin ?? p.min;
@@ -15,7 +16,7 @@ export function randomizeParam(data: Uint8Array, p: Param, amount: number, rng: 
   if (p.kind === 'knob') {
     const target = lo + rng() * (hi - lo);
     next = Math.round(cur + (target - cur) * amount);
-  } else if (rng() < amount) {
+  } else if (rng() < amount * amount) {
     if (hi > lo) {
       // pick a different value
       const span = hi - lo + 1;

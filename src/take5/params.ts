@@ -166,6 +166,8 @@ export const PARAMS: Param[] = [
   knob('program.volume', 'Volume', 'Program Volume', 'program', 34, 127, { nrpn: 1, lockedByDefault: true }),
   knob('bend.up', 'Bend +', 'Pitch Bend Up', 'program', 21, 12, { nrpn: 75, lockedByDefault: true }),
   knob('bend.down', 'Bend -', 'Pitch Bend Down', 'program', 22, 24, { nrpn: 76, lockedByDefault: true }),
+  toggle('keyboard.lowSplit2', '-2 oct', 'Low Split -2 Oct', 'program', 230, { lockedByDefault: true }),
+  toggle('keyboard.lowSplit1', '-1 oct', 'Low Split -1 Oct', 'program', 228, { lockedByDefault: true }),
 ];
 
 export const PARAM_BY_ID: Record<string, Param> = Object.fromEntries(PARAMS.map(p => [p.id, p]));

@@ -64,3 +64,17 @@ describe('params & randomizer', () => {
     expect(Math.abs(getValue(d, p) - 100)).toBeLessThanOrEqual(Math.ceil(0.05 * 255));
   });
 });
+
+import { TEMPLATES } from '../src/take5/templates';
+describe('50 sounds', () => {
+  it('has 50 valid, uniquely named sounds', () => {
+    expect(TEMPLATES.length).toBe(50);
+    expect(new Set(TEMPLATES.map(t => t.name)).size).toBe(50);
+    for (const t of TEMPLATES) {
+      const d = t.build();
+      expect(getName(d)).toBe(t.name.slice(0, 20));
+      for (const p of PARAMS) expect(getValue(d, p), `${t.name} ${p.id}`).toBeLessThanOrEqual(p.max);
+      expect(programDump(0, 0, d).length).toBe(4695);
+    }
+  });
+});

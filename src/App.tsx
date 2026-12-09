@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as midi from './midi';
-import { Panel } from './Panel';
+import { Panel, MenuParams } from './Panel';
 import type { ClickMode } from './Controls';
 import {
   editBufferDump, FACTORY_BANK_OFFSET, getName, identityRequest, parseDump, programDump, PROGRAMS_PER_BANK,
@@ -8,6 +8,7 @@ import {
 } from './take5/sysex';
 import { PARAMS, PARAM_BY_ID, type SectionId, getValue, initPatch, setValue } from './take5/params';
 import { randomizeParam, randomizePatch } from './take5/randomize';
+import { TEMPLATES, type Category } from './take5/templates';
 
 // ---------- types ----------
 interface Slot {
@@ -80,6 +81,8 @@ export default function App() {
   // ---------- library ----------
   const [slots, setSlots] = useState<Slots>({});
   const [view, setView] = useState<'user' | 'factory'>('user');
+  const [libTab, setLibTab] = useState<'synth' | 'sounds'>('synth');
+  const [cat, setCat] = useState<Category | 'All'>('All');
   const [bank, setBank] = useState(0);
   const [selected, setSelected] = useState<string>(key(0, 0));
   const [scratch, setScratch] = useState<Slot>({ data: initPatch(), original: null }); // used when the slot is empty
@@ -133,7 +136,9 @@ export default function App() {
   // ---------- locks + randomizer ----------
   const [locked, setLocked] = useState<Set<string>>(() => new Set(LS.get<string[]>('t5.locks', defaultLocks())));
   useEffect(() => LS.set('t5.locks', [...locked]), [locked]);
-  const [amount, setAmount] = useState<number>(LS.get('t5.amount', 25));
+  const [amount, setAmount] = useState<number>(LS.get('t5.amount', 15));
+  const [varCount, setVarCount] = useState(LS.get('t5.varCount', 7));
+  useEffect(() => LS.set('t5.varCount', varCount), [varCount]);
   useEffect(() => LS.set('t5.amount', amount), [amount]);
   const [clickMode, setClickMode] = useState<ClickMode>(LS.get('t5.click', 'random'));
   useEffect(() => LS.set('t5.click', clickMode), [clickMode]);
@@ -264,9 +269,10 @@ export default function App() {
     setDragKey(null);
     if (!src || src === target) return;
     if (isFactory(target)) { setStatus('Factory slots are read-only. Drop onto a user slot.'); return; }
-    const s = slots[src] ?? (src === selected ? scratch : undefined);
+    const s = src.startsWith('tpl:') ? { data: TEMPLATES[+src.slice(4)].build(), original: null }
+      : slots[src] ?? (src === selected ? scratch : undefined);
     if (!s) return;
-    const swap = e.altKey;
+    const swap = e.altKey && !src.startsWith('tpl:');
     setSlots(prev => {
       const n = { ...prev };
       const t = prev[target];
@@ -274,7 +280,32 @@ export default function App() {
       if (swap && t && !isFactory(src)) n[src] = { data: t.data.slice(), original: prev[src]?.original ?? null };
       return n;
     });
-    setStatus(`${swap ? 'Swapped' : 'Copied'} ${slotLabel(...parseKey(src))} ${swap ? '<->' : '->'} ${slotLabel(...parseKey(target))} (not written yet)`);
+    setSelected(target);
+    setStatus(src.startsWith('tpl:')
+      ? `Placed “${TEMPLATES[+src.slice(4)].name}” in ${slotLabel(...parseKey(target))}. Randomize at 5–20 % for a close variation. (not written yet)`
+      : `${swap ? 'Swapped' : 'Copied'} ${slotLabel(...parseKey(src))} ${swap ? '<->' : '->'} ${slotLabel(...parseKey(target))} (not written yet)`);
+  };
+
+  // ---------- variations: fill the following slots of this bank with similar sounds ----------
+  const makeVariations = (count: number) => {
+    if (view !== 'user') { setStatus('Switch to a user bank first.'); return; }
+    const start = sb === wireBank ? sp + 1 : 0;
+    const targets = Array.from({ length: count }, (_, i) => start + i).filter(p => p < 16);
+    if (!targets.length) { setStatus('No slots left after the selected one in this bank.'); return; }
+    const occupied = targets.filter(p => slots[key(wireBank, p)]);
+    if (occupied.length && !confirm(`Replace ${occupied.length} loaded slot(s) in bank ${bank + 1} with variations? (Nothing is written to the synth until you press Write.)`)) return;
+    const baseName = getName(current.data).replace(/\s+v\d+$/, '').slice(0, 16);
+    setSlots(prev => {
+      const n = { ...prev };
+      targets.forEach((p, i) => {
+        const d = current.data.slice();
+        randomizePatch(d, amount / 100, locked);
+        setName(d, `${baseName} v${i + 1}`);
+        n[key(wireBank, p)] = { data: d, original: prev[key(wireBank, p)]?.original ?? null };
+      });
+      return n;
+    });
+    setStatus(`Made ${targets.length} variation(s) at ${amount}% in ${slotLabel(wireBank, targets[0])}–${slotLabel(wireBank, targets[targets.length - 1])}. Audition them, then Write.`);
   };
 
   // ---------- files ----------
@@ -346,9 +377,33 @@ export default function App() {
         {/* ---------- Library ---------- */}
         <aside className="library">
           <div className="lib-tabs">
-            <button className={view === 'user' ? 'on' : ''} onClick={() => setView('user')}>User</button>
-            <button className={view === 'factory' ? 'on' : ''} onClick={() => setView('factory')}>Factory</button>
+            <button className={libTab === 'synth' && view === 'user' ? 'on' : ''} onClick={() => { setLibTab('synth'); setView('user'); }}>User</button>
+            <button className={libTab === 'synth' && view === 'factory' ? 'on' : ''} onClick={() => { setLibTab('synth'); setView('factory'); }}>Factory</button>
+            <button className={libTab === 'sounds' ? 'on' : ''} onClick={() => { setLibTab('sounds'); setView('user'); }}>50 Sounds</button>
           </div>
+          {libTab === 'sounds' && (
+            <div className="sounds">
+              <div className="cats">
+                {(['All', 'Dub Chord', 'Lead', 'Pad', 'Bass', 'Keys', 'FX'] as const).map(c => (
+                  <button key={c} className={cat === c ? 'on' : ''} onClick={() => setCat(c)}>{c}</button>
+                ))}
+              </div>
+              <ul className="slots tpl-list">
+                {TEMPLATES.map((t, i) => ({ t, i })).filter(({ t }) => cat === 'All' || t.category === cat).map(({ t, i }) => (
+                  <li key={i} className={`slot tpl ${selected === 'scratch' && getName(scratch.data) === t.name ? 'sel' : ''}`} draggable
+                    onDragStart={e => { setDragKey(`tpl:${i}`); e.dataTransfer.setData('text/plain', `tpl:${i}`); e.dataTransfer.effectAllowed = 'copy'; }}
+                    onDragEnd={() => { setDragKey(null); setDropHint(null); }}
+                    onClick={() => { setScratch({ data: t.build(), original: null }); setSelected('scratch'); setStatus(`Loaded “${t.name}” into the editor. Drag it onto a user slot to keep it.`); }}
+                    title="Click to hear it in the editor. Drag onto a user slot to place it.">
+                    <span className={`cat-tag c-${t.category.replace(' ', '')}`}>{t.category}</span>
+                    <span className="name">{t.name}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="hint">Click a sound to hear it, or drag it onto a user slot below. Then randomize at <b>5–20 %</b> for similar sounds, or use <b>Fill with variations</b>. “1F” sounds use chord memory (one finger plays the chord).</p>
+            </div>
+          )}
+          <>
           <div className="banks">
             {Array.from({ length: USER_BANKS }, (_, b) => {
               const wb = view === 'user' ? b : b + FACTORY_BANK_OFFSET;
@@ -403,7 +458,8 @@ export default function App() {
             </button>
             <label className="check"><input type="checkbox" checked={backupOnWrite} onChange={e => setBackupOnWrite(e.target.checked)} /> Download backup of overwritten slots first</label>
           </div>
-          <p className="hint">Drag a preset onto another slot to <b>copy</b> it there. Hold <b>Alt/Option</b> while dropping to <b>swap</b>. Hover a bank number while dragging to switch banks. Nothing changes on the synth until you press Write.</p>
+          </>
+          {libTab === 'synth' && <p className="hint">Drag a preset onto another slot to <b>copy</b> it there. Hold <b>Alt/Option</b> while dropping to <b>swap</b>. Hover a bank number while dragging to switch banks. Nothing changes on the synth until you press Write.</p>}
         </aside>
 
         {/* ---------- Editor ---------- */}
@@ -423,6 +479,12 @@ export default function App() {
                 <input type="number" min={1} max={100} value={amount} onChange={e => setAmount(Math.max(1, Math.min(100, +e.target.value || 1)))} />%
               </label>
               <button className="primary big" onClick={() => doRandomize()} title="Shortcut: R">🎲 Randomize</button>
+              <button onClick={() => makeVariations(varCount)} title="Fill the slots after the selected one (this bank) with variations of this sound at the current amount">
+                Fill with variations
+              </button>
+              <select value={varCount} onChange={e => setVarCount(+e.target.value)} title="How many variations">
+                {[1, 2, 4, 7, 8, 15].map(n => <option key={n} value={n}>{n}</option>)}
+              </select>
               <button onClick={undo} title="Ctrl/Cmd+Z">Undo</button>
               <button onClick={redo} title="Ctrl/Cmd+Shift+Z">Redo</button>
               <button onClick={() => { if (current.original) { pushHistory(); updateCurrent(d => d.set(current.original!)); } }} disabled={!current.original}>Revert</button>
@@ -453,6 +515,26 @@ export default function App() {
           </div>
 
           <Panel data={current.data} original={current.original} locked={locked} flashing={flashing} clickMode={clickMode}
+            onSet={setParam} onRandomParam={randomOne} onToggleLock={toggleLock}
+            onToggleSectionLock={toggleSectionLock} onRandomSection={(s, ids) => doRandomize(sectionIds(s, ids))}
+            display={{
+              slot: slots[selected] ? slotLabel(sb, sp) : 'SCRATCH',
+              name: selName,
+              bankChar: '123456789ABCDEFG'[bank],
+              program: sb === wireBank ? sp : null,
+              dirty: isDirty(slots[selected]) && !isFactory(selected),
+              factory: view === 'factory',
+            }}
+            onSelectProgram={i => setSelected(key(wireBank, i))}
+            onNextBank={() => setBank(b => (b + 1) % 16)}
+            onToggleFactory={() => setView(v => (v === 'user' ? 'factory' : 'user'))}
+            onWrite={() => { if (slots[selected] && !isFactory(selected)) writeSlots([selected]); else setStatus('Pick a user slot first (drag this sound onto one).'); }}
+            onCompare={on => {
+              if (!midi.hasOutput() || !current.original) return;
+              try { midi.send(editBufferDump(on ? current.original : current.data)); } catch { /* ignore */ }
+            }} />
+
+          <MenuParams data={current.data} original={current.original} locked={locked} flashing={flashing} clickMode={clickMode}
             onSet={setParam} onRandomParam={randomOne} onToggleLock={toggleLock}
             onToggleSectionLock={toggleSectionLock} onRandomSection={(s, ids) => doRandomize(sectionIds(s, ids))} />
 

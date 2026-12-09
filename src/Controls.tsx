@@ -13,6 +13,8 @@ export interface ControlProps {
   size?: number;
   accent?: string;
   label?: string;
+  encoder?: boolean; // endless encoder look: no printed ticks
+  as?: 'knob' | 'button';
   onSet: (v: number) => void;
   onRandom: () => void;
   onToggleLock: () => void;
@@ -70,28 +72,59 @@ function useDrag(p: Param, value: number, onSet: (v: number) => void, onClick: (
   };
 }
 
+const SHAPE_GLYPHS = [
+  // sine, saw, wide pulse, narrow pulse — at the four corners, like the printed legend
+  'M0,4 C2,-2 4,-2 6,4 C8,10 10,10 12,4',
+  'M0,8 L8,0 L8,8 L12,4',
+  'M0,8 L0,1 L6,1 L6,8 L12,8 L12,1',
+  'M0,8 L0,1 L3,1 L3,8 L12,8 L12,1',
+];
+
 export function Knob(props: ControlProps) {
-  const { p, value, locked, changed, flash, size = 44, accent, clickMode, onSet, onRandom, onToggleLock } = props;
+  const { p, value, locked, changed, flash, size = 40, accent, clickMode, onSet, onRandom, onToggleLock } = props;
   const drag = useDrag(p, value, onSet, () => clickMode === 'random' ? onRandom() : undefined);
   const t = (value - p.min) / (p.max - p.min || 1);
   const A0 = Math.PI * 0.75, A1 = Math.PI * 2.25;
   const a = A0 + t * (A1 - A0);
+  const pad = accent ? 12 : props.encoder ? 2 : 7; // room for ticks / ring
+  const W = size + pad * 2;
+  const c = W / 2, rBody = size / 2, rCap = rBody * 0.62;
+  const ticks = props.encoder ? [] : Array.from({ length: 11 }, (_, i) => A0 + (i / 10) * (A1 - A0));
   const origin = p.center !== undefined ? A0 + ((p.center - p.min) / (p.max - p.min)) * (A1 - A0) : A0;
-  const r = size / 2;
-  const [px, py] = polar(r, r, r * 0.55, a);
+  const [x0, y0] = polar(c, c, rCap * 0.2, a);
+  const [x1, y1] = polar(c, c, rCap * 0.95, a);
+  const [x2, y2] = polar(c, c, rBody * 0.98, a);
+  const isShape = p.id.endsWith('.shape') && p.id.startsWith('osc');
   return (
-    <div className={`ctl knob ${locked ? 'locked' : ''} ${flash ? 'flash' : ''}`} title={`${p.name}: ${formatValue(p, value)}${p.unsure ? ' (mapping unconfirmed)' : ''}\nDrag/wheel to set · ${clickMode === 'random' ? 'click to randomize' : ''} · Shift = fine`}>
+    <div className={`ctl knob ${locked ? 'locked' : ''} ${flash ? 'flash' : ''}`} title={`${p.name}: ${formatValue(p, value)}${p.unsure ? ' (mapping unconfirmed)' : ''}\nDrag/wheel to set${clickMode === 'random' ? ' · click to randomize' : ''} · Shift = fine`}>
       <LockBadge locked={locked} onToggle={onToggleLock} />
-      <svg width={size} height={size} {...drag} style={{ touchAction: 'none', cursor: 'ns-resize' }}>
-        <path d={arc(r, r, r - 3, A0, A1)} className="track" />
+      <svg width={W} height={W} {...drag} style={{ touchAction: 'none', cursor: 'ns-resize', overflow: 'visible' }}>
+        {ticks.map((ta, i) => {
+          const [ax, ay] = polar(c, c, rBody + 2, ta);
+          const [bx, by] = polar(c, c, rBody + (i % 5 === 0 ? 6 : 4.5), ta);
+          return <line key={i} x1={ax} y1={ay} x2={bx} y2={by} className="tick" />;
+        })}
+        {accent && <circle cx={c} cy={c} r={rBody + 5} className="ring" style={{ stroke: accent }} />}
+        {accent && Array.from({ length: 21 }, (_, i) => {
+          const ta = A0 + (i / 20) * (A1 - A0);
+          const [ax, ay] = polar(c, c, rBody + 6, ta);
+          const [bx, by] = polar(c, c, rBody + (i % 5 === 0 ? 12 : 9), ta);
+          return <line key={'o' + i} x1={ax} y1={ay} x2={bx} y2={by} style={{ stroke: accent, strokeWidth: 1.4 }} />;
+        })}
+        {isShape && SHAPE_GLYPHS.map((g, i) => {
+          const pos = [[-6, W - 4], [-6, -6], [W - 6, -6], [W - 6, W - 4]][i];
+          return <path key={i} d={g} transform={`translate(${pos[0]},${pos[1]}) scale(.85)`} className="glyph" />;
+        })}
+        <circle cx={c} cy={c} r={rBody} className="body" />
         {Math.abs(a - origin) > 0.01 && (
-          <path d={arc(r, r, r - 3, Math.min(origin, a), Math.max(origin, a))} className="fill" style={accent ? { stroke: accent } : undefined} />
+          <path d={arc(c, c, rBody - 2.2, Math.min(origin, a), Math.max(origin, a))} className="fill" style={accent ? { stroke: accent } : undefined} />
         )}
-        <circle cx={r} cy={r} r={r * 0.68} className="cap" />
-        <line x1={r} y1={r} x2={px} y2={py} className="pointer" />
+        <circle cx={c} cy={c} r={rCap} className="cap" />
+        <line x1={x0} y1={y0} x2={x1} y2={y1} className="pointer-cap" />
+        <line x1={x1} y1={y1} x2={x2} y2={y2} className="pointer" />
       </svg>
-      <div className={`val ${changed ? 'changed' : ''}`}>{formatValue(p, value)}</div>
-      <div className="silk">{props.label ?? p.label}{p.unsure ? '*' : ''}</div>
+      <div className={`silk ${changed ? 'changed' : ''}`}>{props.label ?? p.label}{p.unsure ? '*' : ''}</div>
+      <div className="val">{formatValue(p, value)}</div>
     </div>
   );
 }
@@ -101,11 +134,25 @@ export function Toggle(props: ControlProps) {
   return (
     <div className={`ctl toggle ${locked ? 'locked' : ''} ${flash ? 'flash' : ''}`} title={`${p.name}: ${value ? 'On' : 'Off'}`}>
       <LockBadge locked={locked} onToggle={onToggleLock} />
-      <button className={`led-btn ${value ? 'lit' : ''} ${changed ? 'changed' : ''}`}
-        onClick={() => clickMode === 'random' ? onRandom() : onSet(value ? 0 : 1)}>
-        <span className="led" />
-      </button>
-      <div className="silk">{props.label ?? p.label}{p.unsure ? '*' : ''}</div>
+      <button className={`hw-btn ${value ? 'lit' : ''}`}
+        onClick={() => clickMode === 'random' ? onRandom() : onSet(value ? 0 : 1)} />
+      <div className={`silk ${changed ? 'changed' : ''}`}>{props.label ?? p.label}{p.unsure ? '*' : ''}</div>
+    </div>
+  );
+}
+
+/** A panel button that steps through an enumeration (e.g. LFO SHAPE, DEST, ENV ROUTING). */
+export function CycleButton(props: ControlProps) {
+  const { p, value, locked, flash, clickMode, onSet, onRandom, onToggleLock, changed } = props;
+  const n = p.max - p.min + 1;
+  return (
+    <div className={`ctl toggle ${locked ? 'locked' : ''} ${flash ? 'flash' : ''}`} title={`${p.name}: ${formatValue(p, value)}\nWheel to change`}>
+      <LockBadge locked={locked} onToggle={onToggleLock} />
+      <button className="hw-btn"
+        onClick={e => clickMode === 'random' ? onRandom() : onSet(p.min + ((value - p.min + (e.shiftKey ? n - 1 : 1)) % n))}
+        onWheel={e => onSet(p.min + ((value - p.min + (e.deltaY < 0 ? 1 : n - 1)) % n))} />
+      <div className={`silk ${changed ? 'changed' : ''}`}>{props.label ?? p.label}</div>
+      <div className="val">{formatValue(p, value)}</div>
     </div>
   );
 }
@@ -146,6 +193,8 @@ export function Steps(props: ControlProps) {
 }
 
 export function Control(props: ControlProps & { wide?: boolean }) {
+  if (props.as === 'knob') return <Knob {...props} />;
+  if (props.as === 'button') return props.p.kind === 'toggle' ? <Toggle {...props} /> : <CycleButton {...props} />;
   switch (props.p.kind) {
     case 'knob': return <Knob {...props} />;
     case 'toggle': return <Toggle {...props} />;
